@@ -11,6 +11,9 @@ k-mers, pattern matching with IUPAC ambiguity codes, a FASTQ file loader, and a 
 > structures (2-bit packed storage for the `dna` and `kmer` types, 4-bit masks for `qkmer` patterns)
 > and the SP-GiST index ([`src/SP-GiST/`](src/SP-GiST)) that makes exact and prefix search on
 > k-mers fast.
+>
+> An AI assistant was used only afterwards, in November 2026, to translate the project to English,
+> document it, add tests and CI, and fix a few bugs.
 
 **Languages and technologies:** C (PostgreSQL server extension API: `fmgr`, varlena types,
 SPI, SP-GiST access method) · SQL · Make (PGXS)
