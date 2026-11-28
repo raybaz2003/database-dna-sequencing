@@ -7,7 +7,10 @@ It adds compact data types for DNA sequences and k-mers, SQL functions to genera
 k-mers, pattern matching with IUPAC ambiguity codes, a FASTQ file loader, and a custom
 **SP-GiST index** for fast exact and prefix search on k-mers.
 
-> University team project — Université libre de Bruxelles (ULB).
+> **My role** (team project, Université libre de Bruxelles): I designed and implemented the data
+> structures (2-bit packed storage for the `dna` and `kmer` types, 4-bit masks for `qkmer` patterns)
+> and the SP-GiST index ([`src/SP-GiST/`](src/SP-GiST)) that makes exact and prefix search on
+> k-mers fast.
 
 **Languages and technologies:** C (PostgreSQL server extension API: `fmgr`, varlena types,
 SPI, SP-GiST access method) · SQL · Make (PGXS)
