@@ -12,6 +12,7 @@
 #include "Real-Data/fastq_parser.h" // Include for FASTQ parsing functions
 #include "executor/spi.h" // Include for SPI functions - util for fastq_parser
 #include "catalog/namespace.h" // For namespace lookup
+#include "storage/fd.h" // AllocateFile/FreeFile: files closed automatically on error
 
 PG_MODULE_MAGIC;
 
@@ -30,8 +31,18 @@ PG_MODULE_MAGIC;
 * @return The DNA structure.
 */
 static DNA *dna_parse(const char *str) {
-    validate_dna_sequence(str);
-    return allocate_and_copy_binary(str, strlen(str));
+    char *sequence = uppercase_copy(str);  // input is case-insensitive
+    size_t length = strlen(sequence);
+    DNA *dna;
+
+    validate_dna_sequence(sequence);
+    if (length > PG_UINT16_MAX) {
+        ereport(ERROR, (errcode(ERRCODE_STRING_DATA_RIGHT_TRUNCATION),
+                        errmsg("DNA sequence too long: %zu nucleotides (maximum %d)", length, PG_UINT16_MAX)));
+    }
+    dna = allocate_and_copy_binary(sequence, (int) length);
+    pfree(sequence);
+    return dna;
 }
 
 /** Convert a string to a DNA structure.
@@ -76,8 +87,18 @@ Datum dna_out(PG_FUNCTION_ARGS) {
  * @return the pointer to the address of the allocated memory of the new KMER structure
  */
 static KMER *kmer_parse(const char *str) {
-    validate_dna_sequence(str);
-    return (KMER *) allocate_and_copy_binary(str, strlen(str));
+    char *sequence = uppercase_copy(str);  // input is case-insensitive
+    size_t length = strlen(sequence);
+    KMER *kmer;
+
+    validate_dna_sequence(sequence);
+    if (length > MAX_KMER_LENGTH) {
+        ereport(ERROR, (errcode(ERRCODE_STRING_DATA_RIGHT_TRUNCATION),
+                        errmsg("k-mer length cannot exceed %d nucleotides (got %zu)", MAX_KMER_LENGTH, length)));
+    }
+    kmer = (KMER *) allocate_and_copy_binary(sequence, (int) length);
+    pfree(sequence);
+    return kmer;
 }
 
 /**
@@ -167,13 +188,16 @@ Datum generate_kmers(PG_FUNCTION_ARGS) {
         dna_nucleotide_count = dna_sequence->vl_nucleotide_count;  // Get the exact nucleotide count
 
         if (k <= 0) {
-            ereport(ERROR, (errmsg("k must be greater than zero")));
+            ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                            errmsg("k must be greater than zero")));
         }
         if (k > dna_nucleotide_count) {
-            ereport(ERROR, (errmsg("k cannot be greater than the DNA sequence length")));
+            ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                            errmsg("k cannot be greater than the DNA sequence length")));
         }
-        if (k > 32) {
-            ereport(ERROR, (errmsg("k-mer length cannot exceed 32 nucleotides")));
+        if (k > MAX_KMER_LENGTH) {
+            ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                            errmsg("k-mer length cannot exceed %d nucleotides", MAX_KMER_LENGTH)));
         }
 
         // Calculate the total number of KMERS to generate
@@ -272,9 +296,22 @@ PG_FUNCTION_INFO_V1(kmer_hash);
 
 Datum kmer_hash(PG_FUNCTION_ARGS) {
     KMER *kmer = (KMER *) PG_GETARG_POINTER(0);
+    uint16_t count = kmer->vl_nucleotide_count;
+    int encoded_length = (count + 3) / 4;
+    unsigned char key[sizeof(uint16_t) + (MAX_KMER_LENGTH + 3) / 4];
+    uint32 hash;
 
-    // Hash the string representation
-    uint32 hash = DatumGetUInt32(hash_any(kmer->data, VARSIZE_ANY_EXHDR(kmer)));
+    // Hash the nucleotide count and the encoded nucleotides only: never read past the end of the
+    // value, and ignore the unused bits of the last byte, so equal k-mers always hash equally.
+    if (encoded_length > (MAX_KMER_LENGTH + 3) / 4) {
+        ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED), errmsg("k-mer longer than %d nucleotides", MAX_KMER_LENGTH)));
+    }
+    memcpy(key, &count, sizeof(uint16_t));
+    memcpy(key + sizeof(uint16_t), kmer->data, encoded_length);
+    if (count % 4 != 0) {
+        key[sizeof(uint16_t) + encoded_length - 1] &= (uint8_t) (0xFF << (8 - 2 * (count % 4)));
+    }
+    hash = DatumGetUInt32(hash_any(key, sizeof(uint16_t) + encoded_length));
 
     PG_RETURN_UINT32(hash);
 }
@@ -293,8 +330,18 @@ Datum kmer_hash(PG_FUNCTION_ARGS) {
  * @return the pointer to the address of the allocated memory of the new QKMER structure
  */
 static QKMER *qkmer_parse(const char *str) {
-    validate_qkmer_sequence(str);  // Ensure the QKMER string is valid
-    return allocate_and_copy_qkmer_binary(str, strlen(str));  // Use the new binary encoding
+    char *sequence = uppercase_copy(str);  // input is case-insensitive
+    size_t length = strlen(sequence);
+    QKMER *qkmer;
+
+    validate_qkmer_sequence(sequence);  // Ensure the QKMER string is valid
+    if (length > MAX_KMER_LENGTH) {
+        ereport(ERROR, (errcode(ERRCODE_STRING_DATA_RIGHT_TRUNCATION),
+                        errmsg("qkmer length cannot exceed %d nucleotides (got %zu)", MAX_KMER_LENGTH, length)));
+    }
+    qkmer = allocate_and_copy_qkmer_binary(sequence, (int) length);  // 4-bit encoding
+    pfree(sequence);
+    return qkmer;
 }
 
 /** Convert a QKMER structure to a string.
@@ -410,99 +457,76 @@ Datum length(PG_FUNCTION_ARGS) {
 }
 
 /**
-* @brief Load FASTQ data into dna_sequences table.
-*
-* Usage:
-*    SELECT load_fastq_data(max_insertions, filename, table_name);
-*
-* Warning:
-*    The filename should be first copied to \"/var/lib/postgresql/17/main\" before running this function.
-*
-* Steps:
-*   - Connect to SPI (Postgres internal SQL interface).
-*   - Open the FASTQ file.
-*   - For each read, run an INSERT statement.
-*   - Return the number of inserted rows.
-*/
+ * @brief Load the reads of a FASTQ file into a table with a `dna_seq dna` column.
+ *
+ * Usage:
+ *    SELECT load_fastq_data('/absolute/path/reads.fastq', 10000, 'reads');
+ *
+ * The file is opened by the server process, so the path must be readable by the postgres
+ * user (a relative path is resolved against the data directory). Only superusers can call
+ * this function by default (see dnaext--1.0.sql). Reads containing an ambiguous base (N)
+ * are skipped.
+ *
+ * @return The number of inserted rows.
+ */
 PG_FUNCTION_INFO_V1(load_fastq_data);
 
 Datum
 load_fastq_data(PG_FUNCTION_ARGS) {
-    // Get the filename from the function's argument
-    text *filename_t = PG_GETARG_TEXT_PP(0);
+    char *filename = text_to_cstring(PG_GETARG_TEXT_PP(0));
     int max_insertions = PG_GETARG_INT32(1);
     char *table = text_to_cstring(PG_GETARG_TEXT_PP(2));
-    char *filename = text_to_cstring(filename_t);
+    FastqRead *read_ptr = NULL;
+    int inserted_count = 0;
+    Oid argtypes[1];
+    SPIPlanPtr plan;
+    FILE *fp;
 
-    FILE *fp = fopen(filename, "r");
-
+    // AllocateFile registers the handle with PostgreSQL: it is closed even if an ERROR is raised.
+    fp = AllocateFile(filename, "r");
     if (!fp) {
         ereport(ERROR,
                 (errcode_for_file_access(),
                         errmsg("Could not open FASTQ file: %s", filename)));
     }
 
-    // Connect to SPI
     if (SPI_connect() != SPI_OK_CONNECT) {
-        fclose(fp);
+        FreeFile(fp);
         ereport(ERROR, (errmsg("SPI_connect failed")));
     }
 
-    FastqRead *read_ptr = NULL;
-    int inserted_count = 0;
+    // Prepare the INSERT once; quote_identifier protects against SQL injection in the table name.
+    argtypes[0] = TypenameGetTypid("dna");
+    plan = SPI_prepare(psprintf("INSERT INTO %s (dna_seq) VALUES ($1)", quote_identifier(table)), 1, argtypes);
+    if (plan == NULL) {
+        FreeFile(fp);
+        SPI_finish();
+        ereport(ERROR, (errmsg("Could not prepare the INSERT into table %s", table)));
+    }
 
-    // Get the OID of the DNA type
-    Oid dna_oid = TypenameGetTypid("dna");
+    while (inserted_count < max_insertions && (read_ptr = parse_fastq_read(fp)) != NULL) {
+        // Skip reads with an ambiguous base: the dna type only stores A, C, G and T.
+        if (strpbrk(read_ptr->sequence, "Nn") == NULL) {
+            DNA *dna_seq = dna_parse(read_ptr->sequence);
+            Datum values[1] = {DNAPGetDatum(dna_seq)};
+            char nulls[1] = {' '};
+            int ret = SPI_execute_plan(plan, values, nulls, false, 0);
 
-    while ((read_ptr = parse_fastq_read(fp)) != NULL && inserted_count < max_insertions) {
-        // Check first if the DNA sequence contains an "N" letter. If it's the case, neglect this sequence, and pass to the one after.
-        if (strchr(read_ptr->sequence, 'N') != NULL) {
-            free(read_ptr->id);
-            free(read_ptr->sequence);
-            free(read_ptr->quality);
-            free(read_ptr);
-            continue;
+            pfree(dna_seq);
+            if (ret != SPI_OK_INSERT) {
+                ereport(ERROR, (errmsg("Failed to insert FASTQ read into table %s", table)));
+            }
+            inserted_count++;
         }
 
-        // Convert the sequence to a DNA structure
-        DNA *dna_seq = dna_parse(read_ptr->sequence);
-
-        // Side note: id and quality are presen²t in the FASTQ file, but we are not using them in this function
-        /*// Construct SQL using quote_literal_cstr to prevent SQL injection
-        char *quoted_id = quote_literal_cstr(read_ptr->id);
-        char *quoted_qual = quote_literal_cstr(read_ptr->quality);*/
-
-        // Use SPI_execp to pass the DNA structure as a parameter
-        Oid argtypes[1] = {/*TEXTOID,*/ dna_oid/*, TEXTOID*/};
-        Datum values[1] = {/*CStringGetTextDatum(quoted_id), */
-                DNAPGetDatum(dna_seq)/*, CStringGetTextDatum(quoted_qual)*/};
-        char nulls[1] = {/*' ',*/ ' '/*, ' '*/};
-
-        SPIPlanPtr plan = SPI_prepare(psprintf("INSERT INTO %s (dna_seq) VALUES ($1)", quote_identifier(table)), 1,
-                                      argtypes);
-        int ret = SPI_execute_plan(plan, values, nulls, false, 0);
-
-        /*pfree(quoted_id);
-        pfree(quoted_qual);*/
-        pfree(dna_seq);
-
-        // Free read memory
         free(read_ptr->id);
         free(read_ptr->sequence);
         free(read_ptr->quality);
         free(read_ptr);
-
-        if (ret != SPI_OK_INSERT) {
-            SPI_finish();
-            fclose(fp);
-            ereport(ERROR, (errmsg("Failed to insert FASTQ read into table")));
-        }
-
-        inserted_count++;
     }
 
     SPI_finish();
-    fclose(fp);
+    FreeFile(fp);
 
     PG_RETURN_INT32(inserted_count);
 }

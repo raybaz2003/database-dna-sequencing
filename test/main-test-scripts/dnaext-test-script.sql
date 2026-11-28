@@ -67,12 +67,12 @@ SELECT kmer_eq('ACGTACGT', 'TGCA') AS is_equal;      -- Expected: false
 -- ==============================
 -- Use starts_with function to check if k-mer starts with a given prefix
 SELECT '--- K-mer Starts With ---';
-SELECT starts_with('ACGTACGTACGT', 'ACGT') AS starts_with_prefix;  -- Expected: true
-SELECT starts_with('ACGTACGTACGT', 'TGCA') AS starts_with_prefix;  -- Expected: false
+SELECT starts_with('ACGTACGTACGT'::kmer, 'ACGT'::kmer) AS starts_with_prefix;  -- Expected: true
+SELECT starts_with('ACGTACGTACGT'::kmer, 'TGCA'::kmer) AS starts_with_prefix;  -- Expected: false
 -- Test for the operator ^@
 SELECT '--- K-mer Starts With Operator ---';
-SELECT 'ACGTACGTACGT' ^@ 'ACG' AS starts_with_prefix_op; -- Expected: true
-SELECT 'ACGTACGTACGT' ^@ 'TGCA' AS starts_with_prefix_op; -- Expected: false
+SELECT 'ACGTACGTACGT'::kmer ^@ 'ACG'::kmer AS starts_with_prefix_op; -- Expected: true
+SELECT 'ACGTACGTACGT'::kmer ^@ 'TGCA'::kmer AS starts_with_prefix_op; -- Expected: false
 
 -- ==============================
 -- Additional Tests for Thorough Coverage
@@ -131,14 +131,14 @@ FROM qkmer_test_table;
 -- Test: Equality between K-mers and QK-MERS
 -- ==============================
 SELECT '--- QK-mer Contains K-mer ---';
-SELECT contains('YCGRACGT', 'ACGTACGT') AS is_equal;  -- Expected: true
+SELECT contains('YCGRACGT', 'ACGTACGT') AS is_equal;  -- Expected: false (Y = C or T, not A)
 SELECT contains('ACGTARGT', 'ACTG') AS is_equal;      -- Expected: false
 -- ==============================
     -- Test : operator "<@" for contains
 -- ==============================
 SELECT '--- QK-mer Contains K-mer using operator ---';
 SELECT 'First between YCGRACGT and ACGTACGT: ';
-SELECT 'YCGRACGT'::qkmer @> 'ACGTACGT'::kmer AS is_equal;  -- Expected: true
+SELECT 'YCGRACGT'::qkmer @> 'ACGTACGT'::kmer AS is_equal;  -- Expected: false (Y = C or T, not A)
 SELECT 'Second between ACTG and ACGTARGT: ';
 SELECT 'ACGTARGT'::qkmer @> 'ACTG'::kmer AS is_equal;      -- Expected: false
 

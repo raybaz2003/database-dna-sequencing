@@ -10,39 +10,31 @@
 #include "varatt.h" // Added to use VARSIZE_ANY_EXHDR for PostgreSQL 16 or above
 #endif
 
-// Function to validate DNA sequences
 /**
- * validate_dna_sequence - Validates a given DNA sequence.
- *
- * This function takes a DNA sequence as input, converts it to uppercase,
- * and checks if it contains only valid DNA nucleotides (A, C, G, T).
- * If an invalid character is found, an error is reported.
- *
- * @param sequence: The DNA sequence to be validated.
- *
- * Memory is allocated for the uppercase sequence and freed after validation.
- *
- * Errors:
- * - Raises an error if the sequence contains invalid characters.
+ * uppercase_copy - Returns a palloc'd upper-case copy of a sequence, so that the types accept
+ * lower-case input ("acgt" is stored as "ACGT").
+ */
+char *uppercase_copy(const char *str) {
+    size_t length = strlen(str);
+    char *copy = palloc(length + 1);
+
+    for (size_t i = 0; i < length; i++) {
+        copy[i] = pg_toupper((unsigned char) str[i]);
+    }
+    copy[length] = '\0';
+    return copy;
+}
+
+/**
+ * validate_dna_sequence - Raises an ERROR unless the (upper-case) sequence contains only A, C, G and T.
  */
 void validate_dna_sequence(const char *sequence) {
-    int length = strlen(sequence);
-    char *upper_sequence = palloc(length + 1);  // Allocate memory for uppercase sequence
-
-    for (int i = 0; i < length; i++) {
-        upper_sequence[i] = pg_toupper((unsigned char)sequence[i]);
-    }
-    upper_sequence[length] = '\0';  // Null-terminate the string
-
-    // Validation loop
-    for (int i = 0; i < length; i++) {
-        if (upper_sequence[i] != 'A' && upper_sequence[i] != 'C' && upper_sequence[i] != 'G' && upper_sequence[i] != 'T') {
+    for (const char *c = sequence; *c; c++) {
+        if (*c != 'A' && *c != 'C' && *c != 'G' && *c != 'T') {
             ereport(ERROR, (errcode(ERRCODE_INVALID_TEXT_REPRESENTATION),
                             errmsg("Invalid DNA sequence: %s", sequence)));
         }
     }
-
-    pfree(upper_sequence);  // Free the allocated memory
 }
 
 void validate_qkmer_sequence(const char *sequence){
@@ -128,7 +120,7 @@ encode_qkmer_nucleotide(char nucleotide)
 DNA * allocate_and_copy_binary(const char *data, int length) {
     int encoded_length = (length + 3) / 4;  // Each byte stores 4 nucleotides. The +3 rounds up to the nearest byte
 
-    DNA *result = (DNA *) palloc(VARHDRSZ + sizeof(uint16_t) + encoded_length);
+    DNA *result = (DNA *) palloc0(VARHDRSZ + sizeof(uint16_t) + encoded_length);  // zeroed: padding bits are deterministic
     SET_VARSIZE(result, VARHDRSZ + sizeof(uint16_t) + encoded_length);  // Include nucleotide count in total size
     // Store the nucleotide count
     result->vl_nucleotide_count = length;
@@ -167,7 +159,7 @@ DNA * allocate_and_copy_binary(const char *data, int length) {
  */
 QKMER *allocate_and_copy_qkmer_binary(const char *data, int length) {
     int encoded_length = (length + 1) / 2;  // Round up to the nearest byte, each byte stores 2 nucleotides
-    QKMER *result = (QKMER *) palloc(VARHDRSZ + sizeof(uint16_t) + encoded_length);
+    QKMER *result = (QKMER *) palloc0(VARHDRSZ + sizeof(uint16_t) + encoded_length);  // zeroed: padding bits are deterministic
     SET_VARSIZE(result, VARHDRSZ + sizeof(uint16_t) + encoded_length);  // Include nucleotide count in total size
 
     // Store the nucleotide count

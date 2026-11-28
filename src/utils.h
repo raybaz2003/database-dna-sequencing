@@ -36,6 +36,12 @@ typedef struct {
 } QKMER;
 
 
+// Longest k-mer / qkmer: 32 nucleotides fit in 64 bits with the 2-bit encoding
+#define MAX_KMER_LENGTH 32
+
+// Returns a palloc'd upper-case copy of str (input is case-insensitive)
+char *uppercase_copy(const char *str);
+
 // Function to validate DNA sequences
 void validate_dna_sequence(const char *sequence);
 void validate_qkmer_sequence(const char *sequence);

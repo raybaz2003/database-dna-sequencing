@@ -41,13 +41,13 @@ CREATE TYPE dna (
 CREATE FUNCTION kmer_in(cstring)
     RETURNS kmer
 AS 'MODULE_PATHNAME', 'kmer_in'
-    LANGUAGE C IMMUTABLE;
+    LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
 
 -- Function to convert a Kmer type to a string
 CREATE FUNCTION kmer_out(kmer)
     RETURNS cstring
 AS 'MODULE_PATHNAME', 'kmer_out'
-    LANGUAGE C IMMUTABLE;
+    LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
 
 CREATE TYPE kmer (
                      internallength = variable,
@@ -64,20 +64,22 @@ CREATE TYPE kmer (
 CREATE FUNCTION generate_kmers(dna_sequence dna, k int)
     RETURNS SETOF kmer
 AS 'MODULE_PATHNAME', 'generate_kmers'
-    LANGUAGE C IMMUTABLE;
+    LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
 
 -- Function to check if a Kmer is equal to another
 CREATE FUNCTION kmer_eq(kmer, kmer)
     RETURNS boolean
 AS 'MODULE_PATHNAME', 'kmer_eq'
-    LANGUAGE C IMMUTABLE;
-
--- Operator class for kmer type to support SPGist indexing
+    LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
 
 CREATE OPERATOR = (
     LEFTARG = kmer,
     RIGHTARG = kmer,
-    PROCEDURE = kmer_eq
+    PROCEDURE = kmer_eq,
+    COMMUTATOR = =,
+    RESTRICT = eqsel,
+    JOIN = eqjoinsel,
+    HASHES
     );
 
 
@@ -85,7 +87,7 @@ CREATE OPERATOR = (
 CREATE FUNCTION starts_with(kmer, kmer)
     RETURNS boolean
 AS 'MODULE_PATHNAME', 'starts_with'
-    LANGUAGE C IMMUTABLE;
+    LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
 
 CREATE OPERATOR ^@ (
     LEFTARG = kmer,
@@ -101,7 +103,7 @@ CREATE OPERATOR ^@ (
 CREATE FUNCTION kmer_hash(kmer)
     RETURNS int
 AS 'MODULE_PATHNAME', 'kmer_hash'
-    LANGUAGE C IMMUTABLE;
+    LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
 
 -- Operator class for kmer type to support hashing
 CREATE OPERATOR CLASS kmer_ops -- Hash based indexing
@@ -212,11 +214,26 @@ CREATE OPERATOR @> (
 -- Common functions
 -----------------------------------------------------------------------
 
-CREATE FUNCTION length(anyelement)
+-- Number of nucleotides. One C function serves the three types (same header layout);
+-- declaring it per type (instead of anyelement) stops it from being called on other types.
+CREATE FUNCTION length(dna)
     RETURNS int
 AS 'MODULE_PATHNAME', 'length'
     LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
 
+CREATE FUNCTION length(kmer)
+    RETURNS int
+AS 'MODULE_PATHNAME', 'length'
+    LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
+
+CREATE FUNCTION length(qkmer)
+    RETURNS int
+AS 'MODULE_PATHNAME', 'length'
+    LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
+
+-- Inserts rows and reads a server-side file: volatile, not parallel safe, superuser only.
 CREATE FUNCTION load_fastq_data(filename text, maximum_insertions int, table_to_be_filled text) RETURNS int
 AS 'MODULE_PATHNAME', 'load_fastq_data'
-LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
+LANGUAGE C VOLATILE STRICT PARALLEL UNSAFE;
+
+REVOKE ALL ON FUNCTION load_fastq_data(text, int, text) FROM PUBLIC;

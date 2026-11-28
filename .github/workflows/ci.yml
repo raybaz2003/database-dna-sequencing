@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: Build and test on PostgreSQL ${{ matrix.pg }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        pg: [16, 17]
+    env:
+      PG_CONFIG: /usr/lib/postgresql/${{ matrix.pg }}/bin/pg_config
+      PSQL: sudo -u postgres psql -p 5499 -v ON_ERROR_STOP=1 -d dnatest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Install PostgreSQL ${{ matrix.pg }} and its server headers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y postgresql-${{ matrix.pg }} postgresql-server-dev-${{ matrix.pg }}
+
+      - name: Build and install the extension
+        working-directory: src
+        run: |
+          make PG_CONFIG=$PG_CONFIG
+          sudo make install PG_CONFIG=$PG_CONFIG
+
+      - name: Start a database cluster
+        run: |
+          sudo pg_createcluster ${{ matrix.pg }} ci -p 5499 --start
+          sudo -u postgres createdb -p 5499 dnatest
+
+      - name: Regression tests (self-checking)
+        run: $PSQL < test/regression/dnaext_regression.sql
+
+      - name: Example scripts run without errors
+        run: |
+          for f in test/main-test-scripts/*.sql test/spgist-test/*.sql; do
+            echo "::group::$f"
+            $PSQL < "$f" > /dev/null
+            echo "::endgroup::"
+          done
+
+      - name: Benchmark
+        if: matrix.pg == 17
+        run: $PSQL < test/benchmark/benchmark.sql 2>&1 | grep BENCH
