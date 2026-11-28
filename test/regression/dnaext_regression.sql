@@ -51,6 +51,10 @@ END $$;
 SELECT pg_temp.expect_error($$SELECT 'ACGTX'::dna$$, '22P02');            -- invalid character
 SELECT pg_temp.expect_error($$SELECT 'ACGN'::dna$$, '22P02');             -- N is not a DNA base
 SELECT pg_temp.expect_error($$SELECT repeat('A', 65536)::dna$$, '22001'); -- longer than 65,535
+-- Values are not TOASTed (storage = plain): a stored row must fit in one 8 kB page
+CREATE TEMP TABLE long_dna (s dna);
+INSERT INTO long_dna VALUES (repeat('ACGT', 7500)::dna);                                      -- 30,000 nt
+SELECT pg_temp.expect_error($$INSERT INTO long_dna VALUES (repeat('ACGT', 10000)::dna)$$, '54000'); -- 40,000 nt
 
 ------------------------------------------------------------------------------
 -- kmer

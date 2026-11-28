@@ -2,25 +2,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-/**
- * @brief A structure representing a single read from a FASTQ file.
- *
- * A FASTQ read consists of four lines:
- *   1. An identifier line starting with '@' (e.g. "@MYREAD_01").
- *   2. A DNA sequence line consisting of characters like 'A', 'C', 'G', 'T', 'N'.
- *   3. A separator line that typically contains just '+'.
- *   4. A quality score line, which encodes the quality of each base in the sequence line.
- *
- * In this struct:
- * - @p id holds the read identifier (without the '@' character).
- * - @p sequence holds the DNA sequence (e.g., "ACGT...").
- * - @p quality holds the ASCII-encoded quality scores corresponding to each base in @p sequence.
- */
-typedef struct {
-    char *id;        /**< The read ID, e.g., "MYREAD_01" */
-    char *sequence;  /**< The DNA bases for this read, e.g., "ACGTACGT..." */
-    char *quality;   /**< The quality scores for each base in @p sequence */
-} FastqRead;
+#include "fastq_parser.h"  /* FastqRead and the prototypes */
 
 /**
  * @brief Removes newline characters from the end of a string.
@@ -64,16 +46,17 @@ char* strip_newline(char *str) {
  */
 FastqRead* parse_fastq_read(FILE *fp) {
     FastqRead *r = malloc(sizeof(FastqRead));
+    char *line = NULL;
+    size_t len = 0;
+
     if (!r) {
         fprintf(stderr, "Memory allocation error\n");
         return NULL;
     }
+
     r->id = NULL;
     r->sequence = NULL;
     r->quality = NULL;
-
-    char *line = NULL;
-    size_t len = 0;
 
     // Line 1: Read ID line (starts with '@')
     if (getline(&line, &len, fp) == -1) {

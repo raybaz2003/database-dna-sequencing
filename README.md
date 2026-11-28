@@ -1,5 +1,7 @@
 # dnaext — DNA sequence types for PostgreSQL
 
+[![CI](https://github.com/raybaz2003/database-dna-sequencing/actions/workflows/ci.yml/badge.svg)](https://github.com/raybaz2003/database-dna-sequencing/actions/workflows/ci.yml)
+
 A PostgreSQL extension, written in C, that makes DNA a first-class citizen of the database.
 It adds compact data types for DNA sequences and k-mers, SQL functions to generate and count
 k-mers, pattern matching with IUPAC ambiguity codes, a FASTQ file loader, and a custom
@@ -23,12 +25,12 @@ with index support.
 
 | Feature | What it does |
 |---|---|
-| `dna` type | A DNA sequence made of `A`, `C`, `G`, `T`. Stored with 2 bits per nucleotide. Invalid characters are rejected on insert. |
-| `kmer` type | A short sequence (designed for k ≤ **32**), same 2-bit encoding. |
+| `dna` type | A DNA sequence made of `A`, `C`, `G`, `T` (case-insensitive). Stored with 2 bits per nucleotide. Invalid characters are rejected on insert. |
+| `kmer` type | A short sequence of at most **32** nucleotides, same 2-bit encoding. |
 | `qkmer` type | A *query* k-mer that can contain [IUPAC ambiguity codes](https://www.bioinformatics.org/sms/iupac.html) (`N` = any base, `R` = A or G, `Y` = C or T, …). Stored with 4 bits per position, one bit per possible base. |
 | `generate_kmers(dna, k)` | Set-returning function: returns every k-mer of the sequence (sliding window, step 1). |
 | `length(x)` | Number of nucleotides in a `dna`, `kmer` or `qkmer` value. |
-| `=` on `kmer` | Equality. |
+| `=` on `kmer` | Equality, usable in hash joins. |
 | `^@` on `kmer` | "Starts with" (prefix match): `kmer ^@ 'ACG'`. |
 | `@>` (`qkmer @> kmer`) | Does the pattern match the k-mer? e.g. `'ANGT' @> 'ACGT'` is true. |
 | Hash support | `kmer` values can be used in `GROUP BY`, `DISTINCT` and hash indexes. |
@@ -51,6 +53,20 @@ with index support.
 
 Step-by-step notes on each part are in [`doc/`](doc).
 
+## Results
+
+Measured by [`test/benchmark/benchmark.sql`](test/benchmark/benchmark.sql) in CI (PostgreSQL 17 on a
+GitHub Actions runner, random data, fixed seed). Timings are medians of 7 runs.
+
+| Measurement | `text` / sequential scan | `dna` / `kmer` with SP-GiST |
+|---|---|---|
+| Storage, 100,000 reads of 150 bases | 154 bytes per value, 19 MB table | **44 bytes per value, 8.7 MB table** |
+| Equality lookup in 1,000,000 random 12-mers | 26.1 ms | **0.02 ms** |
+| Prefix lookup (6 bases) in the same table | 25.8 ms | **0.08 ms** |
+
+The SP-GiST index on the 1,000,000 k-mers takes 34 MB. Counting all 21-mers of 10,000 reads
+(1.3 million k-mers, `generate_kmers` + `GROUP BY`) takes 0.9 s.
+
 ## Repository structure
 
 ```
@@ -63,7 +79,9 @@ src/
 ├── dnaext.control       # Extension metadata
 └── Makefile             # PGXS build
 test/
-├── main-test-scripts/   # SQL scripts for dna, kmer, qkmer and k-mer counting
+├── regression/          # Self-checking regression suite (fails on the first wrong result)
+├── benchmark/           # Storage and query-time benchmark
+├── main-test-scripts/   # Example scripts for dna, kmer, qkmer and k-mer counting
 ├── spgist-test/         # Scripts that force and inspect SP-GiST index usage
 └── genome-test/         # Real-data test: load a yeast genome sample and index its k-mers
 doc/                     # Design notes: bit encoding, SP-GiST functions, real-data pipeline
@@ -73,7 +91,7 @@ doc/                     # Design notes: bit encoding, SP-GiST functions, real-d
 
 ### Requirements
 
-- **PostgreSQL 17** (developed and tested on 17; PostgreSQL 16 should also work).
+- **PostgreSQL 16 or 17** (both are built and tested in CI).
 - The PostgreSQL **server development headers** and `pg_config`:
   - Debian/Ubuntu: `sudo apt install postgresql-17 postgresql-server-dev-17`
   - macOS (Homebrew): `brew install postgresql@17`
@@ -167,10 +185,20 @@ The full pipeline (download, parsing, loading, indexing 32-mers) is documented i
 [`doc/real-data/`](doc/real-data) and scripted in
 [`test/genome-test/real-data-extraction.sql`](test/genome-test/real-data-extraction.sql).
 
-## Running the test scripts
+## Tests
 
-The tests are SQL scripts that create tables, insert valid and invalid values, and run every
-function and operator so you can check the output.
+[`test/regression/dnaext_regression.sql`](test/regression/dnaext_regression.sql) checks every type,
+function and operator with assertions, including the error codes of invalid input, hash `GROUP BY`
+and hash joins against a text-based reference, and SP-GiST answers against a sequential scan (and
+that the index is actually used). It stops at the first failure:
+
+```bash
+psql -v ON_ERROR_STOP=1 -d dnatest -f test/regression/dnaext_regression.sql
+psql -d dnatest -f test/benchmark/benchmark.sql        # the numbers in "Results"
+```
+
+GitHub Actions builds the extension and runs both on PostgreSQL 16 and 17 for every push, plus the
+example scripts below, which print their results for manual inspection:
 
 ```bash
 psql -d dnatest -f test/main-test-scripts/dnaext-test-script.sql
@@ -181,10 +209,11 @@ psql -d dnatest -f test/spgist-test/spgist-test-script.sql   # disables seq scan
 
 ## Limitations
 
-- Input must be uppercase (`ACGT`, not `acgt`).
-- K-mers are designed for k ≤ 32: `generate_kmers` only accepts `k` from 1 to 32. Longer values
-  typed directly into a `kmer` column are not rejected yet, so keep them at 32 or fewer nucleotides.
-- The nucleotide count is stored on 16 bits, so a single `dna` value holds at most 65,535 nucleotides.
-  Store long genomes as several reads or fragments.
-- `load_fastq_data` reads the file on the **database server**, so the path must be readable by the
-  PostgreSQL server process.
+- `kmer` and `qkmer` hold at most 32 nucleotides (longer input is rejected).
+- The nucleotide count is stored on 16 bits, so a `dna` value holds at most 65,535 nucleotides.
+- Values are stored without compression or out-of-line storage (TOAST), so a row must fit in one
+  8 kB page: a `dna` column holds about 30,000 nucleotides per row in practice. Store long genomes
+  as several reads or fragments.
+- `load_fastq_data` reads the file on the **database server**: the path must be readable by the
+  PostgreSQL server process, and only superusers can call it by default.
+- There is no B-tree operator class, so `ORDER BY kmer` is not supported (hashing is).

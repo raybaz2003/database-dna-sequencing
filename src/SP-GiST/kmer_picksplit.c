@@ -8,6 +8,12 @@
 #include "utils/memutils.h"
 #include "utils/lsyscache.h"
 #include "access/stratnum.h"
+#include "common/int.h"
+
+#if PG_VERSION_NUM < 170000
+/* pg_cmp_s16() was added to common/int.h in PostgreSQL 17 */
+static inline int pg_cmp_s16(int16 a, int16 b) { return (int32) a - (int32) b; }
+#endif
 #include "utils/elog.h"
 #include "common/int.h"
 #include "mb/pg_wchar.h"
