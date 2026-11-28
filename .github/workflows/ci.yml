@@ -40,6 +40,13 @@ jobs:
       - name: Regression tests (self-checking)
         run: $PSQL < test/regression/dnaext_regression.sql
 
+      - name: README usage examples run as written
+        run: |
+          sudo -u postgres createdb -p 5499 readme
+          sudo -u postgres psql -p 5499 -d readme -c "CREATE EXTENSION dnaext;"
+          sed -n '/^## Usage examples/,/^## Working with real/p' README.md | sed -n '/^```sql/,/^```$/p' | grep -v '^```' > /tmp/readme.sql
+          sudo -u postgres psql -p 5499 -v ON_ERROR_STOP=1 -d readme < /tmp/readme.sql
+
       - name: Example scripts run without errors
         run: |
           for f in test/main-test-scripts/*.sql test/spgist-test/*.sql; do

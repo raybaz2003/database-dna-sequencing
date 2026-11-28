@@ -122,7 +122,7 @@ descendToExistingNode(spgChooseIn *in, spgChooseOut *out, char *inStr, int inSiz
     // If there are characters left in the input k-mer, set the rest of the k-mer as the rest datum
     if (inSize - in->level - levelAdd > 0)
         out->result.matchNode.restDatum = formKmerDatum(inStr + in->level + levelAdd,
-                                                        inSize - in->level - levelAdd); //TODO: checked ✅
+                                                        inSize - in->level - levelAdd);
     else // If there are no characters left in the input k-mer, set the rest datum as NULL
         out->result.matchNode.restDatum = formKmerDatum(NULL, 0);
 }

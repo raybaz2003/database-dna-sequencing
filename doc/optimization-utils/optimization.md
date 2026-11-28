@@ -40,9 +40,3 @@ if (hash1 == hash2) {
     // different
 }
 ```
-
-## Suffix trees or Arrays for searching and comparing
-<u>ChatGPT</u> :
-- If you need to frequently compare long sequences or search for subsequences within the DNA type, consider using suffix trees or suffix arrays. These data structures can allow for efficient pattern matching and comparison.
-
-- However, they can be complex to implement as a custom data type in PostgreSQL and may only be worth it if you’re doing extensive substring searching.
