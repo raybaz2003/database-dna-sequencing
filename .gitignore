@@ -1,0 +1,17 @@
+# Build artifacts
+*.o
+*.so
+*.bc
+src/results/
+src/regression.*
+test/genome-test/parsefastq
+
+# Large data files
+*.fastq
+*.sra
+
+# Editors / IDEs
+.idea/
+.vscode/
+*.swp
+.DS_Store
