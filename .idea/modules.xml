@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project version="4">
+  <component name="ProjectModuleManager">
+    <modules>
+      <module fileurl="file://$PROJECT_DIR$/.idea/database-dna-sequencing.iml" filepath="$PROJECT_DIR$/.idea/database-dna-sequencing.iml" />
+      <module fileurl="file://$PROJECT_DIR$/.idea/database_dna_sequencing.iml" filepath="$PROJECT_DIR$/.idea/database_dna_sequencing.iml" />
+    </modules>
+  </component>
+</project>

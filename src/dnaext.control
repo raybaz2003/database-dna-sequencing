@@ -1,0 +1,5 @@
+# dnaext.control
+comment = 'dnaext sequence data type for PostgreSQL'
+default_version = '1.0'
+module_pathname = '$libdir/dnaext'
+relocatable = true
